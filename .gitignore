@@ -1,0 +1,7 @@
+__pycache__/
+*.db
+*.db-*
+**/output/
+journal.jsonl
+receipts.json
+.venv/
