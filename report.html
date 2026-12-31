@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warehouse recovery · Drill results</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ef;color:#162739;font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:30px}
+header,section,.stats{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{border-bottom:1px solid #bec6c6;padding-bottom:18px}
+header b{font-size:18px;letter-spacing:-.4px}header b::before{content:'↶';margin-right:10px;color:#08765d;font-size:26px}
+button{color:inherit;border:1px solid #acb7bd;background:transparent;padding:9px 16px;border-radius:6px;cursor:pointer}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.13;letter-spacing:-1.6px;margin:12px 0}
+p{margin:5px 0}h2{font-size:18px;margin:0 0 15px}
+small,.secondary{color:#566470;font-size:14px}
+.lead{padding:30px 0 25px}
+.stats{align-items:stretch;margin-bottom:16px}
+.stats div,article{background:white;border:1px solid #dae0de;border-radius:10px;padding:20px;flex:1}
+.stats strong{display:block;font:600 28px/1.55 ui-monospace,monospace}
+section{align-items:stretch;margin-top:16px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:11px 5px;border-bottom:1px solid #ecefeb}
+th{font-weight:500;color:#526373}
+td:first-child{width:20%}
+.ok{color:#066650}.warn{color:#a03913}
+#track{display:flex;gap:2px;margin:20px 0 4px;height:53px}
+#track i{flex:1;border-radius:2px}
+.base{background:#324b68}.log{background:#13977b}.lost{background:#d7653b}.excluded{background:#e8ebea}
+.ticks,.legend{display:flex;justify-content:space-between;gap:6px;font-size:12px;color:#576670}
+.legend{justify-content:flex-start;flex-wrap:wrap;gap:15px;margin-top:15px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:6px}
+input{width:100%;accent-color:#126e61}label{display:block;margin:10px 0}
+output{font-weight:650}footer{margin-top:19px;color:#53626b;font-size:13px}
+@media(max-width:740px){main{padding:16px}.stats,section{display:grid;grid-template-columns:1fr;gap:10px}.stats div{padding:10px 16px}article{padding:15px}.stats strong{font-size:23px}header b{font-size:15px}}
+@media print{body{background:white}main{padding:0}button,input{display:none}*{print-color-adjust:exact}article{break-inside:avoid}}
+</style>
+<main>
+<header><b>Warehouse recovery</b><button onclick="window.print()">Print report</button></header>
+<div class="lead"><small>SQLite · Simulated price import</small><h1 id="title">Run restore.py to generate this report</h1><p id="subtitle"></p></div>
+<div class="stats">
+<div><small>Verified orders</small><strong id="orders"></strong></div>
+<div><small>Missing orders</small><strong id="missing"></strong></div>
+<div><small>Recovery time</small><strong id="elapsed"></strong></div>
+</div>
+<article>
+<h2>Recovery timeline</h2>
+<p id="path"></p>
+<div id="track" role="img"></div>
+<div class="ticks"><span>Start</span><span>15 min</span><span>30 min</span><span>45 min</span><span>60 min</span></div>
+<div class="legend"><span><i class="base"></i>Snapshot</span><span><i class="log"></i>Replayed</span><span><i class="lost"></i>Missing</span><span><i class="excluded"></i>Beyond target</span></div>
+</article>
+<section>
+<article><h2>Snapshot selection</h2>
+<table><thead><tr><th>Minute</th><th>Decision</th></tr></thead><tbody id="audit"></tbody></table>
+<p class="secondary" id="units"></p></article>
+<article><h2>Recovery objectives</h2><p id="actual"></p>
+<label for="budget">Try a different RPO · <output id="minutes"></output></label>
+<input id="budget" type="range" min="0" max="60" value="2">
+<p id="estimate"></p><small>Changing the limit only recalculates the assessment.</small>
+</article>
+</section>
+<footer>Recovery time covers snapshot selection, replay, validation and file promotion. It excludes data generation, reporting and application restart.</footer>
+</main>
+<script>
+const data=/*RESULT*/null;
+const el=id=>document.getElementById(id);
+function put(id,text,cls=''){el(id).textContent=text;if(cls)el(id).className=cls}
+if(data){
+  const d=data;
+  put('title',d.complete?'Target reached':'Partial recovery',d.complete?'ok':'warn');
+  put('subtitle',d.complete?'All requested orders match their receipts.':
+    'Stopped before missing batch '+(d.reached+1)+'. Keep the recovered copy isolated.');
+  put('orders',d.totals.orders.toLocaleString('en-US'));
+  put('missing',d.missing,d.missing?'warn':'ok');
+  put('elapsed',(1000*d.seconds).toFixed(1)+' ms');
+  put('path','Snapshot at minute '+d.snapshot+' + '+d.replayed+' replayed batches → minute '+d.reached+' of '+d.target);
+  el('track').setAttribute('aria-label',el('path').textContent);
+  for(let n=1;n<=60;n++){
+    const bar=document.createElement('i');
+    bar.className=n<=d.snapshot?'base':n<=d.reached?'log':n<=d.target?'lost':'excluded';
+    bar.title='Minute '+n;
+    el('track').append(bar);
+  }
+  for(const entry of d.audit){
+    const row=el('audit').insertRow();
+    row.insertCell().textContent=entry.batch;
+    const cell=row.insertCell();
+    cell.className=entry.accepted?'ok':'warn';
+    cell.textContent=(entry.accepted?'Used · ':'Rejected · ')+entry.reason;
+  }
+  put('units',d.totals.units.toLocaleString('en-US')+' units in verified orders');
+  put('actual',(d.within_budget?'Within limits':'Outside limits')+' · RPO '+d.rpo+' min / RTO '+d.rto+' s',d.within_budget?'ok':'warn');
+  const budget=el('budget');
+  budget.max=Math.max(60,d.rpo);
+  budget.value=d.rpo;
+  budget.oninput=()=>{
+    put('minutes',budget.value+' min');
+    const met=d.gap<=Number(budget.value);
+    put('estimate','Data gap of '+d.gap+' min '+(met?'meets':'exceeds')+' this RPO.',met?'ok':'warn');
+  };
+  budget.oninput();
+}
+</script>
+</html>
