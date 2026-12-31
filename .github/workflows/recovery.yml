@@ -1,0 +1,62 @@
+name: Recovery exercise
+on: push
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python -m unittest -v
+      - name: Record actual recovery results
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from warehouse import generate
+          from restore import recover
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+              print("### Warehouse recovery", file=report)
+              print("|Scenario|Snapshot|Reached|Verified orders|Missing|Time (ms)|", file=report)
+              print("|---|---:|---:|---:|---:|---:|", file=report)
+              for scenario in ("clean", "fallback", "gap"):
+                  root = Path(scenario)
+                  generate(root, scenario)
+                  d = recover(root, root / "output")
+                  print(f"|{scenario}|{d['snapshot']}|{d['reached']}|{d['totals']['orders']}|"
+                        f"{d['missing']}|{d['seconds'] * 1000:.1f}|", file=report)
+                  assert d["complete"] == (scenario != "gap")
+      - name: Open offline report in Chrome and change the loss budget
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip install playwright==1.51.0
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch(channel="chrome")
+              page = browser.new_page()
+              for case in ("clean", "fallback", "gap"):
+                  page.goto(Path(case, "output", "report.html").resolve().as_uri())
+                  expected = "Partial recovery" if case == "gap" else "Target reached"
+                  assert page.inner_text("#title") == expected
+                  assert page.locator("#track i").count() == 60
+              assert page.inner_text("#missing") == "100"
+              assert "exceeds" in page.inner_text("#estimate")
+              page.locator("#budget").fill("5")
+              assert "meets" in page.inner_text("#estimate")
+              assert page.inner_text("#title") == "Partial recovery"
+              page.set_viewport_size({"width": 390, "height": 844})
+              assert page.evaluate("document.documentElement.scrollWidth") <= 390
+              browser.close()
+          PY
